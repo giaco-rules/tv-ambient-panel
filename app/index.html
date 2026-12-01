@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ambient Panel</title>
+<style>
+  /* Target: Tizen 5.0 web engine. Avoid flex gap, clamp() and newer CSS. */
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
+  body { font-family: sans-serif; color: #fff; background: #050816; }
+  canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+  main { position: relative; height: 100%; box-sizing: border-box; padding: 5vh 6vw; display: flex; flex-direction: column; justify-content: space-between; }
+  #greeting { font-size: 4vh; opacity: .75; }
+  #clock { font-size: 24vh; font-weight: 200; line-height: 1; letter-spacing: -.5vh; }
+  #seconds { font-size: 7vh; opacity: .55; margin-left: 1.5vh; letter-spacing: 0; }
+  #date { font-size: 4.5vh; opacity: .8; }
+  #weather { display: flex; align-items: flex-end; justify-content: space-between; }
+  #city { font-size: 4vh; color: var(--accent); }
+  #temp { font-size: 13vh; font-weight: 300; line-height: 1.1; }
+  #summary { font-size: 3.5vh; opacity: .85; }
+  #forecast { display: flex; }
+  .day { margin-left: 1.5vw; padding: 2.5vh 2vw; min-width: 9vw; text-align: center; background: rgba(255,255,255,.08); border-radius: 2vh; }
+  .day b { display: block; font-size: 3vh; color: var(--accent); }
+  .day span { display: block; font-size: 2.6vh; margin-top: 1.2vh; }
+  #hint { font-size: 2.2vh; opacity: .45; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<main>
+  <header>
+    <div id="greeting"></div>
+    <div><span id="clock">--:--</span><span id="seconds"></span></div>
+    <div id="date"></div>
+  </header>
+  <section id="weather">
+    <div>
+      <div id="city"></div>
+      <div id="temp">--°</div>
+      <div id="summary">Loading weather…</div>
+    </div>
+    <div id="forecast"></div>
+  </section>
+  <footer id="hint">◀ ▶ City &nbsp;·&nbsp; ▲ ▼ Theme &nbsp;·&nbsp; OK Refresh</footer>
+</main>
+<script>
+(function () {
+  'use strict';
+  var CITIES = [
+    { name: 'Bogotá', lat: 4.71, lon: -74.07 },
+    { name: 'Medellín', lat: 6.24, lon: -75.58 },
+    { name: 'Cali', lat: 3.45, lon: -76.53 },
+    { name: 'Barranquilla', lat: 10.97, lon: -74.80 },
+    { name: 'Bucaramanga', lat: 7.12, lon: -73.12 },
+    { name: 'Cartagena', lat: 10.39, lon: -75.51 }
+  ];
+  var THEMES = [
+    { accent: '#7dd3fc', top: '#050816', bottom: '#102a54' },
+    { accent: '#f9a8d4', top: '#14061f', bottom: '#4a1646' },
+    { accent: '#86efac', top: '#02120f', bottom: '#0d3b30' },
+    { accent: '#fdba74', top: '#170a05', bottom: '#4d2210' }
+  ];
+
+  function load(key, size) {
+    try {
+      var value = parseInt(localStorage.getItem(key), 10);
+      return value >= 0 && value < size ? value : 0;
+    } catch (e) { return 0; }
+  }
+  function save(key, value) {
+    try { localStorage.setItem(key, String(value)); } catch (e) { /* storage unavailable */ }
+  }
+  function $(id) { return document.getElementById(id); }
+
+  var cityIndex = load('city', CITIES.length);
+  var themeIndex = load('theme', THEMES.length);
+  var requestId = 0;
+
+  function describe(code) {
+    if (code === 0) return 'Clear sky';
+    if (code <= 3) return 'Partly cloudy';
+    if (code <= 48) return 'Fog';
+    if (code <= 57) return 'Drizzle';
+    if (code <= 67) return 'Rain';
+    if (code <= 77) return 'Snow';
+    if (code <= 82) return 'Rain showers';
+    if (code <= 86) return 'Snow showers';
+    return 'Thunderstorm';
+  }
+
+  function tick() {
+    var now = new Date();
+    var hour = now.getHours();
+    $('clock').textContent = ('0' + hour).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2);
+    $('seconds').textContent = ('0' + now.getSeconds()).slice(-2);
+    $('date').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+    $('greeting').textContent = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  }
+
+  function renderForecast(daily) {
+    var box = $('forecast');
+    box.textContent = '';
+    for (var i = 1; i < daily.time.length; i++) {
+      var card = document.createElement('div');
+      card.className = 'day';
+      var title = document.createElement('b');
+      title.textContent = new Date(daily.time[i] + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' });
+      var temps = document.createElement('span');
+      temps.textContent = Math.round(daily.temperature_2m_max[i]) + '° / ' + Math.round(daily.temperature_2m_min[i]) + '°';
+      var rain = document.createElement('span');
+      rain.textContent = 'Rain ' + daily.precipitation_probability_max[i] + '%';
+      card.appendChild(title);
+      card.appendChild(temps);
+      card.appendChild(rain);
+      box.appendChild(card);
+    }
+  }
+
+  function fail(id) {
+    if (id !== requestId) return;
+    $('summary').textContent = 'Weather unavailable. Press OK to retry.';
+  }
+
+  function loadWeather() {
+    var city = CITIES[cityIndex];
+    var id = ++requestId;
+    $('city').textContent = city.name;
+    $('temp').textContent = '--°';
+    $('summary').textContent = 'Loading weather…';
+    $('forecast').textContent = '';
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', 'https://api.open-meteo.com/v1/forecast?latitude=' + city.lat + '&longitude=' + city.lon +
+      '&current_weather=true&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=4');
+    xhr.timeout = 10000;
+    xhr.onerror = xhr.ontimeout = function () { fail(id); };
+    xhr.onload = function () {
+      if (id !== requestId) return;
+      try {
+        var data = JSON.parse(xhr.responseText);
+        $('temp').textContent = Math.round(data.current_weather.temperature) + '°';
+        $('summary').textContent = describe(data.current_weather.weathercode);
+        renderForecast(data.daily);
+      } catch (e) { fail(id); }
+    };
+    xhr.send();
+  }
+
+  var canvas = $('sky');
+  var ctx = canvas.getContext('2d');
+  // A fixed low resolution keeps the animation light on TV hardware.
+  canvas.width = 960;
+  canvas.height = 540;
+  var stars = [];
+  for (var i = 0; i < 90; i++) {
+    stars.push({ x: Math.random() * 960, y: Math.random() * 540, r: Math.random() * 1.6 + .3, v: Math.random() * .25 + .05 });
+  }
+
+  function draw() {
+    var theme = THEMES[themeIndex];
+    var gradient = ctx.createLinearGradient(0, 0, 0, 540);
+    gradient.addColorStop(0, theme.top);
+    gradient.addColorStop(1, theme.bottom);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 960, 540);
+    ctx.fillStyle = theme.accent;
+    stars.forEach(function (star) {
+      star.x = (star.x + star.v) % 960;
+      ctx.globalAlpha = Math.min(1, star.r / 2);
+      ctx.beginPath();
+      ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  function applyTheme() {
+    document.documentElement.style.setProperty('--accent', THEMES[themeIndex].accent);
+    draw();
+  }
+
+  function wrap(value, size) { return (value + size) % size; }
+
+  document.addEventListener('keydown', function (event) {
+    var code = event.keyCode;
+    if (code === 37 || code === 39) {
+      cityIndex = wrap(cityIndex + (code === 39 ? 1 : -1), CITIES.length);
+      save('city', cityIndex);
+      loadWeather();
+    } else if (code === 38 || code === 40) {
+      themeIndex = wrap(themeIndex + (code === 40 ? 1 : -1), THEMES.length);
+      save('theme', themeIndex);
+      applyTheme();
+    } else if (code === 13) {
+      loadWeather();
+    }
+  });
+
+  applyTheme();
+  tick();
+  loadWeather();
+  setInterval(tick, 1000);
+  setInterval(draw, 66);
+  setInterval(loadWeather, 15 * 60 * 1000);
+}());
+</script>
+</body>
+</html>

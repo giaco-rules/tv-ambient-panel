@@ -1,0 +1,12 @@
+{
+  "name": "tv-ambient-panel",
+  "version": "0.1.0",
+  "description": "Ambient clock and weather panel for TizenBrew",
+  "packageType": "app",
+  "appName": "Ambient Panel",
+  "appPath": "app/index.html",
+  "keys": [],
+  "files": [
+    "app"
+  ]
+}
